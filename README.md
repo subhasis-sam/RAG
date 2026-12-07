@@ -1,6 +1,6 @@
 # RAG-Based Document Question-Answering Chatbot
 
-A Streamlit app that indexes uploaded PDFs with Gemini embeddings and FAISS, then answers questions using Gemini or Groq. Each answer includes source labels and expandable page excerpts for verification.
+A Streamlit app that indexes uploaded PDFs with Gemini embeddings and FAISS, then answers questions using Gemini or Groq. Answers stream into the chat as they are generated, with the total retrieval and generation time shown when complete. Each answer includes source labels and expandable page excerpts for verification.
 
 ## Requirements
 

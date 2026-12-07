@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from langchain_community.document_loaders import PyPDFLoader
@@ -78,24 +78,17 @@ def build_vector_store(
     return FAISS.from_documents(chunks, embeddings)
 
 
-def answer_question(
-    question: str,
-    *,
-    vector_store: FAISS,
-    provider: str,
-    model_name: str,
-    gemini_api_key: str,
-    groq_api_key: str | None = None,
-    top_k: int = 4,
-    history: Sequence[dict[str, str]] = (),
-) -> dict:
-    """Retrieve relevant passages and answer with inline source labels."""
+def retrieve_sources(question: str, *, vector_store: FAISS, top_k: int = 4) -> dict:
+    """Retrieve passages and format their citation context."""
     if not question.strip():
         raise ValueError("Enter a question to continue.")
 
     documents = vector_store.similarity_search(question, k=top_k)
     if not documents:
-        return {"answer": "I could not find relevant passages in the uploaded documents.", "sources": []}
+        return {
+            "context": "",
+            "sources": [],
+        }
 
     context_parts = []
     sources = []
@@ -114,6 +107,20 @@ def answer_question(
             }
         )
 
+    return {"context": "\n\n".join(context_parts), "sources": sources}
+
+
+def stream_answer(
+    question: str,
+    *,
+    context: str,
+    provider: str,
+    model_name: str,
+    gemini_api_key: str,
+    groq_api_key: str | None = None,
+    history: Sequence[dict[str, str]] = (),
+) -> Iterator[str]:
+    """Stream a grounded answer from the selected chat provider."""
     chat_history = []
     for message in history:
         if message["role"] == "user":
@@ -144,11 +151,14 @@ def answer_question(
     else:
         raise ValueError("Choose Gemini or Groq as the chat provider.")
     chain = prompt | model | StrOutputParser()
-    answer = chain.invoke(
+    if not context:
+        yield "I could not find relevant passages in the uploaded documents."
+        return
+
+    yield from chain.stream(
         {
             "history": chat_history,
             "question": question,
-            "context": "\n\n".join(context_parts),
+            "context": context,
         }
     )
-    return {"answer": answer, "sources": sources}

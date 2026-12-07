@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import os
+from time import perf_counter
 
 import streamlit as st
 from dotenv import load_dotenv
 
-from rag import build_vector_store, answer_question
+from rag import build_vector_store, retrieve_sources, stream_answer
 
 
 load_dotenv()
@@ -134,6 +135,8 @@ for message in st.session_state.messages:
                 for source in message["sources"]:
                     st.markdown(f"**{source['label']}** · {source['file']} · page {source['page']}")
                     st.caption(source["text"])
+        if message.get("elapsed_seconds") is not None:
+            st.caption(f"Answered in {message['elapsed_seconds']:.2f} seconds")
 
 question = st.chat_input("Ask a question about your PDFs")
 if question:
@@ -155,33 +158,45 @@ if question:
             st.error("Add a Groq API key in the sidebar to generate an answer.")
     else:
         with st.chat_message("assistant"):
-            with st.spinner("Searching your documents…"):
-                try:
-                    prior_messages = st.session_state.messages[:-1]
-                    result = answer_question(
+            started_at = perf_counter()
+            try:
+                with st.status("Searching your documents…", expanded=False) as progress:
+                    retrieved = retrieve_sources(
                         question,
                         vector_store=st.session_state.vector_store,
+                        top_k=top_k,
+                    )
+                    progress.update(label="Generating answer…", state="running")
+                prior_messages = st.session_state.messages[:-1]
+                answer = st.write_stream(
+                    stream_answer(
+                        question,
+                        context=retrieved["context"],
                         provider=provider,
                         model_name=model_name,
                         gemini_api_key=gemini_api_key,
                         groq_api_key=groq_api_key,
-                        top_k=top_k,
                         history=prior_messages,
                     )
-                    st.markdown(result["answer"])
-                    if result["sources"]:
-                        with st.expander("View source passages", expanded=True):
-                            for source in result["sources"]:
-                                st.markdown(
-                                    f"**{source['label']}** · {source['file']} · page {source['page']}"
-                                )
-                                st.caption(source["text"])
-                    st.session_state.messages.append(
-                        {
-                            "role": "assistant",
-                            "content": result["answer"],
-                            "sources": result["sources"],
-                        }
-                    )
-                except Exception as exc:
-                    st.error(f"Could not answer the question: {exc}")
+                )
+                progress.update(label="Answer complete", state="complete")
+
+                elapsed_seconds = perf_counter() - started_at
+                st.caption(f"Answered in {elapsed_seconds:.2f} seconds")
+                if retrieved["sources"]:
+                    with st.expander("View source passages", expanded=True):
+                        for source in retrieved["sources"]:
+                            st.markdown(
+                                f"**{source['label']}** · {source['file']} · page {source['page']}"
+                            )
+                            st.caption(source["text"])
+                st.session_state.messages.append(
+                    {
+                        "role": "assistant",
+                        "content": answer,
+                        "sources": retrieved["sources"],
+                        "elapsed_seconds": elapsed_seconds,
+                    }
+                )
+            except Exception as exc:
+                st.error(f"Could not answer the question: {exc}")
